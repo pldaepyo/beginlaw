@@ -82,36 +82,95 @@ async def mcp_status() -> MCPStatus:
         return MCPStatus(mcp_reachable=False, mcp_base=MCP_BASE, detail=str(exc))
 
 
-async def _run_search_law(client: httpx.AsyncClient, query: str, limit: int) -> tuple[list[SearchHit], SearchError | None]:
+async def _call_search(
+    client: httpx.AsyncClient,
+    *,
+    tool: str,
+    query: str,
+    limit: int,
+    parser,
+    extra_args: dict | None = None,
+) -> tuple[list[SearchHit], SearchError | None]:
+    args = {"query": query, "display": limit}
+    if extra_args:
+        args.update(extra_args)
     try:
-        text = await call_tool("search_law", {"query": query, "display": limit}, client=client)
+        text = await call_tool(tool, args, client=client)
     except MCPError as exc:
-        # MCP 는 '검색 결과 없음' 을 isError=true + [NOT_FOUND] 텍스트로 반환한다.
-        # 이는 실패가 아니라 정상적인 '0건' 이므로 빈 결과로 처리.
+        # MCP 는 '결과 없음' 을 isError=true + [NOT_FOUND] 로 반환한다. 실패가 아니므로 빈 결과로 처리.
         if is_not_found(str(exc)):
             return [], None
-        return [], SearchError(scope="law", message=str(exc))
+        return [], SearchError(scope="law" if tool == "search_law" else "decision", message=str(exc))
     if is_not_found(text):
         return [], None
-    return parse_search_law(text), None
+    return parser(text), None
+
+
+def _merge_unique(sources: list[list[SearchHit]], limit: int) -> list[SearchHit]:
+    seen: set[str] = set()
+    merged: list[SearchHit] = []
+    for bucket in sources:
+        for hit in bucket:
+            key = hit.get("id") or hit.get("title", "")
+            if key and key not in seen:
+                seen.add(key)
+                merged.append(hit)
+            if len(merged) >= limit:
+                return merged
+    return merged
+
+
+async def _search_with_fallback(
+    client: httpx.AsyncClient,
+    *,
+    tool: str,
+    query: str,
+    limit: int,
+    parser,
+    extra_args: dict | None = None,
+) -> tuple[list[SearchHit], SearchError | None]:
+    """전체 쿼리로 먼저 시도하고, 0건이면 토큰별 OR 검색으로 폴백.
+
+    법제처 API 가 공백 구분 키워드를 AND 로 묶는 한계 보완. 예: '산업안전 과태료'
+    → 0건 → '산업안전' + '과태료' 각각 조회 후 합집합.
+    """
+    hits, err = await _call_search(
+        client, tool=tool, query=query, limit=limit, parser=parser, extra_args=extra_args
+    )
+    if hits or err:
+        return hits, err
+
+    tokens = [t for t in query.split() if len(t) >= 2]
+    if len(tokens) <= 1:
+        return [], None
+
+    results: list[list[SearchHit]] = []
+    for token in tokens[:3]:
+        sub_hits, _ = await _call_search(
+            client, tool=tool, query=token, limit=limit, parser=parser, extra_args=extra_args
+        )
+        if sub_hits:
+            results.append(sub_hits)
+    return _merge_unique(results, limit), None
+
+
+async def _run_search_law(client: httpx.AsyncClient, query: str, limit: int) -> tuple[list[SearchHit], SearchError | None]:
+    return await _search_with_fallback(
+        client, tool="search_law", query=query, limit=limit, parser=parse_search_law
+    )
 
 
 async def _run_search_decisions(
     client: httpx.AsyncClient, query: str, limit: int
 ) -> tuple[list[SearchHit], SearchError | None]:
-    try:
-        text = await call_tool(
-            "search_decisions",
-            {"domain": "precedent", "query": query, "display": limit},
-            client=client,
-        )
-    except MCPError as exc:
-        if is_not_found(str(exc)):
-            return [], None
-        return [], SearchError(scope="decision", message=str(exc))
-    if is_not_found(text):
-        return [], None
-    return parse_search_precedents(text), None
+    return await _search_with_fallback(
+        client,
+        tool="search_decisions",
+        query=query,
+        limit=limit,
+        parser=parse_search_precedents,
+        extra_args={"domain": "precedent"},
+    )
 
 
 @app.get("/search", response_model=SearchResponse)
