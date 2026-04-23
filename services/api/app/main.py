@@ -86,6 +86,10 @@ async def _run_search_law(client: httpx.AsyncClient, query: str, limit: int) -> 
     try:
         text = await call_tool("search_law", {"query": query, "display": limit}, client=client)
     except MCPError as exc:
+        # MCP 는 '검색 결과 없음' 을 isError=true + [NOT_FOUND] 텍스트로 반환한다.
+        # 이는 실패가 아니라 정상적인 '0건' 이므로 빈 결과로 처리.
+        if is_not_found(str(exc)):
+            return [], None
         return [], SearchError(scope="law", message=str(exc))
     if is_not_found(text):
         return [], None
@@ -102,6 +106,8 @@ async def _run_search_decisions(
             client=client,
         )
     except MCPError as exc:
+        if is_not_found(str(exc)):
+            return [], None
         return [], SearchError(scope="decision", message=str(exc))
     if is_not_found(text):
         return [], None

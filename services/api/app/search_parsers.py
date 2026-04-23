@@ -7,11 +7,23 @@ korean-law-mcp 의 search_law / search_decisions 도구는 LLM 소비용 텍스�
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Iterator, TypedDict
 
 LAW_VIEWER_URL = "https://www.law.go.kr/LSW/lsInfoP.do"
 PREC_VIEWER_URL = "https://www.law.go.kr/LSW/precInfoP.do"
+LAW_GO_KR = "https://www.law.go.kr"
+
+
+def _normalize_url(raw: str) -> str:
+    """HTML 엔티티 디코딩 + 상대경로(`/DRF/...`) 를 법제처 절대 URL 로 정규화."""
+    if not raw:
+        return ""
+    url = html.unescape(raw.strip())
+    if url.startswith("/"):
+        return f"{LAW_GO_KR}{url}"
+    return url
 
 
 class SearchHit(TypedDict, total=False):
@@ -113,7 +125,7 @@ def parse_search_precedents(text: str) -> list[SearchHit]:
                 title=header.group("title").strip(),
                 date=date,
                 summary=" · ".join(summary_parts),
-                sourceUrl=link if link and link != "N/A" else f"{PREC_VIEWER_URL}?precSeq={header.group('id')}",
+                sourceUrl=_normalize_url(link) or f"{PREC_VIEWER_URL}?precSeq={header.group('id')}",
                 id=header.group("id"),
             )
         )
