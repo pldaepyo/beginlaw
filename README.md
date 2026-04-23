@@ -23,7 +23,9 @@ docker compose up -d --build
 ```bash
 curl http://localhost:3040/health          # beginlaw-mcp
 curl http://localhost:5040/health          # beginlaw-api
-curl http://localhost:3030                  # beginlaw-web (Next.js 디폴트 페이지)
+curl http://localhost:3030                  # beginlaw-web 랜딩
+curl "http://localhost:5040/search?q=전세%20보증금%20반환"  # 통합 검색 API
+# 브라우저: http://localhost:3030/search?q=전세%20보증금%20반환
 ```
 
 ## 구조
@@ -67,9 +69,16 @@ beginlaw/
 
 `main` 푸시 또는 `v*` 태그에서 자동 빌드(`.github/workflows/build.yml`).
 
-## Phase 1-B 진입 조건
+## Phase 1-C.1 — /search 통합 검색 (현재)
 
-본 리포는 **뼈대 + CI/CD**만 포함한다. 실제 MCP 툴 호출 로직, UI 페이지, LLM 파이프라인은 Phase 1-B 이후 이슈에서 구현한다.
+- `beginlaw-web` 에 `/search` 페이지 추가. 법령·판례를 단일 화면에서 카드 리스트로 렌더링.
+- `beginlaw-api` 에 `GET /search?q=<키워드>&limit=<N>` 엔드포인트 추가. `korean-law-mcp` 의 `search_law` + `search_decisions(domain=precedent)` 를 병렬 호출해 통합.
+- LLM 불필요 (ANTHROPIC_API_KEY 무관). 법제처 공개 API 만 사용.
+- 변호사법 §109 고지 배너 및 결과 하단 주의 문구 유지.
+
+## 다음 단계 (Phase 1-C.2+)
+
+LLM 요약·쟁점 추출(`/draft`, `/analyze` 페이지 및 API)은 ANTHROPIC_API_KEY 수령 후 별도 이슈에서 구현한다.
 
 ## Credits
 
