@@ -1,0 +1,80 @@
+# BeginLaw — 3-tier Docker compose (Phase 1-A 부트스트랩)
+# 한번에 기동: `docker compose up -d --build`
+# 회피 포트 12종(3000/4000/5001-5003/5005/5010/5011/5021/5678/8190/3100)과 충돌 없음.
+
+name: beginlaw
+
+services:
+  beginlaw-mcp:
+    image: ghcr.io/pldaepyo/beginlaw-mcp:latest
+    build:
+      context: ./services/mcp
+    container_name: beginlaw-mcp
+    environment:
+      LAW_OC: ${LAW_OC:-beginlaw}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-60}
+    ports:
+      - "3040:3040"
+    networks:
+      - beginlaw_net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3040/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  beginlaw-api:
+    image: ghcr.io/pldaepyo/beginlaw-api:latest
+    build:
+      context: ./services/api
+    container_name: beginlaw-api
+    environment:
+      MCP_URL: ${MCP_URL:-http://beginlaw-mcp:3040/mcp}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "5040:5040"
+    networks:
+      - beginlaw_net
+    depends_on:
+      beginlaw-mcp:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:5040/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  beginlaw-web:
+    image: ghcr.io/pldaepyo/beginlaw-web:latest
+    build:
+      context: ./services/web
+    container_name: beginlaw-web
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5040}
+    ports:
+      - "3030:3030"
+    networks:
+      - beginlaw_net
+    depends_on:
+      beginlaw-api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3030"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+networks:
+  beginlaw_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.18.0/24
